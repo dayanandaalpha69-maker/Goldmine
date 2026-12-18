@@ -1,13 +1,26 @@
+import csv
+import io
 import os
 
 import streamlit as st
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from streamlit.errors import StreamlitSecretNotFoundError
+from leads import MAX_RESULTS, LeadResearchError, find_leads
 
 
 def load_streamlit_secrets() -> None:
-    for key in ("PROVIDER", "GEMINI_API_KEY", "GEMINI_MODEL", "GROQ_API_KEY", "GROQ_MODEL"):
-        if key in st.secrets:
-            os.environ[key] = str(st.secrets[key])
+    try:
+        for key in (
+            "PROVIDER",
+            "GEMINI_API_KEY",
+            "GEMINI_MODEL",
+            "GROQ_API_KEY",
+            "GROQ_MODEL",
+        ):
+            if key in st.secrets:
+                os.environ[key] = str(st.secrets[key])
+    except StreamlitSecretNotFoundError:
+        return
 
 
 load_streamlit_secrets()
@@ -18,12 +31,11 @@ from app import (
     ask,
     create_model,
     prepare_messages,
-    provider,
     summarize_messages,
 )
 
 st.set_page_config(
-    page_title="Goldmine Chat",
+    page_title="Goldmine Lead Research",
     page_icon="G",
     layout="centered",
 )
@@ -77,64 +89,125 @@ st.markdown(
     }
     </style>
     <div class="hero">
-        <div class="eyebrow">Goldmine / conversational AI</div>
-        <h1>Ask better questions.</h1>
-        <p>Atom Consultancy Services.</p>
+        <div class="eyebrow">Goldmine / Atom Consultancy Services</div>
+        <h1>Find your next customer.</h1>
+        <p>Research businesses using public web sources.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
 with st.sidebar:
-    if st.button("Clear conversation", use_container_width=True):
+    workspace = st.radio("Workspace", ["Lead research", "Chat"])
+
+if workspace == "Lead research":
+    st.subheader("Find business leads")
+    st.caption(
+        "Searches with Gemini and Google Search, then checks public company websites "
+        "for role-based business emails and listed phone numbers. Crawling respects robots.txt."
+    )
+    with st.form("lead_search_form"):
+        industry = st.text_input("Industry or service", placeholder="e.g., accounting firms")
+        location = st.text_input("Location", placeholder="e.g., Austin, Texas")
+        max_results = st.number_input(
+            "Maximum companies",
+            min_value=1,
+            max_value=MAX_RESULTS,
+            value=10,
+            step=1,
+        )
+        submitted = st.form_submit_button("Find leads", type="primary")
+
+    if submitted:
+        st.session_state.pop("leads", None)
+        st.session_state.pop("lead_query", None)
+        terms = []
+        if industry.strip():
+            terms.append(industry.strip())
+        if location.strip():
+            terms.append(f"in {location.strip()}")
+        if not terms:
+            st.error("Enter an industry, a location, or both.")
+        else:
+            query = " ".join(terms + ["business", "official website", "contact"])
+            with st.spinner("Searching and checking public company websites..."):
+                try:
+                    st.session_state.leads = find_leads(
+                        query,
+                        max_results=int(max_results),
+                    )
+                    st.session_state.lead_query = query
+                except LeadResearchError as error:
+                    st.error(str(error))
+
+    if "leads" in st.session_state:
+        leads = st.session_state.leads
+        st.caption(f"Search: {st.session_state.lead_query}")
+        if not leads:
+            st.info("No matching public company websites were found.")
+        else:
+            st.dataframe(leads, use_container_width=True, hide_index=True)
+            csv_buffer = io.StringIO()
+            writer = csv.DictWriter(csv_buffer, fieldnames=leads[0].keys())
+            writer.writeheader()
+            writer.writerows(leads)
+            st.download_button(
+                "Download CSV",
+                data=csv_buffer.getvalue(),
+                file_name="goldmine-leads.csv",
+                mime="text/csv",
+            )
+else:
+    with st.sidebar:
+        if st.button("Clear conversation", use_container_width=True):
+            st.session_state.messages = [SystemMessage(content=SYSTEM_PROMPT)]
+            st.session_state.pop("model_client", None)
+            st.rerun()
+
+    if "messages" not in st.session_state:
         st.session_state.messages = [SystemMessage(content=SYSTEM_PROMPT)]
-        st.session_state.pop("model_client", None)
-        st.rerun()
 
-if "messages" not in st.session_state:
-    st.session_state.messages = [SystemMessage(content=SYSTEM_PROMPT)]
+    if "model_client" not in st.session_state:
+        try:
+            st.session_state.model_client, st.session_state.model_name = create_model()
+        except Exception as error:
+            st.error(str(error))
+            st.stop()
 
-if "model_client" not in st.session_state:
-    try:
-        st.session_state.model_client, st.session_state.model_name = create_model()
-    except Exception as error:
-        st.error(str(error))
-        st.stop()
+    for message in st.session_state.messages:
+        if isinstance(message, SystemMessage):
+            continue
+        role = "user" if isinstance(message, HumanMessage) else "assistant"
+        with st.chat_message(role):
+            st.markdown(str(message.content))
 
-for message in st.session_state.messages:
-    if isinstance(message, SystemMessage):
-        continue
-    role = "user" if isinstance(message, HumanMessage) else "assistant"
-    with st.chat_message(role):
-        st.markdown(str(message.content))
+    question = st.chat_input("Send a message")
+    if question:
+        st.session_state.messages.append(HumanMessage(content=question))
+        with st.chat_message("user"):
+            st.markdown(question)
 
-question = st.chat_input("Send a message")
-if question:
-    st.session_state.messages.append(HumanMessage(content=question))
-    with st.chat_message("user"):
-        st.markdown(question)
-
-    with st.chat_message("assistant"):
-        with st.spinner("Thinking..."):
-            try:
-                response = ask(
-                    st.session_state.model_client,
-                    st.session_state.model_name,
-                    prepare_messages(st.session_state.messages),
-                )
-                st.markdown(response)
-                st.session_state.messages.append(AIMessage(content=response))
-
-                conversation_message_count = sum(
-                    not isinstance(message, SystemMessage)
-                    for message in st.session_state.messages
-                )
-                if conversation_message_count % SUMMARY_MESSAGE_INTERVAL == 0:
-                    st.session_state.messages = summarize_messages(
+        with st.chat_message("assistant"):
+            with st.spinner("Thinking..."):
+                try:
+                    response = ask(
                         st.session_state.model_client,
                         st.session_state.model_name,
-                        st.session_state.messages,
+                        prepare_messages(st.session_state.messages),
                     )
-            except Exception as error:
-                st.error(str(error))
-                st.session_state.messages.pop()
+                    st.markdown(response)
+                    st.session_state.messages.append(AIMessage(content=response))
+
+                    conversation_message_count = sum(
+                        not isinstance(message, SystemMessage)
+                        for message in st.session_state.messages
+                    )
+                    if conversation_message_count % SUMMARY_MESSAGE_INTERVAL == 0:
+                        st.session_state.messages = summarize_messages(
+                            st.session_state.model_client,
+                            st.session_state.model_name,
+                            st.session_state.messages,
+                        )
+                except Exception as error:
+                    st.error(str(error))
+                    st.session_state.messages.pop()

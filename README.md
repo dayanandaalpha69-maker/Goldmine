@@ -1,6 +1,6 @@
 # Goldmine
 
-Goldmine is a lightweight AI chat application built using Python, Gemini, and Streamlit. It loads the API key from a local `.env` file and offers both a browser UI and terminal chat.
+Goldmine is a Streamlit app for researching B2B leads from public web sources, with a Gemini/Groq chat and terminal chat also available. Lead research uses Gemini with Google Search grounding to find company websites and checks those sites for publicly listed business contact details.
 
 Gemini is the default provider. Groq remains available by setting `PROVIDER=groq`.
 
@@ -10,6 +10,8 @@ Gemini is the default provider. Groq remains available by setting `PROVIDER=groq
 - Gemini-powered language model
 - Reads configuration from `.env`
 - Interactive chat loop
+- B2B lead research by industry and location
+- Public company website crawling with source links and CSV export
 - Secure secret handling using `.gitignore`
 
 ## Tech Stack
@@ -21,7 +23,9 @@ Gemini is the default provider. Groq remains available by setting `PROVIDER=groq
 - GitHub
 
 ## Project Structure
-- `app.py` — main chatbot logic
+- `app.py` — chatbot logic
+- `leads.py` — Gemini Google Search and public company website research
+- `streamlit_app.py` — lead research and chat browser UI
 - `.env` — stores local environment variables, including the API key
 - `.gitignore` — prevents sensitive files from being committed
 - `README.md` — project documentation
@@ -49,6 +53,10 @@ PROVIDER=gemini
 GEMINI_API_KEY=your_api_key_here
 GEMINI_MODEL=gemini-3.8-flash
 ```
+
+Lead research uses the same `GEMINI_API_KEY`; you do not need a separate Tavily or search API key. In the Streamlit app, choose **Lead research**, enter an industry and/or location, and click **Find leads**. The app searches for up to 20 companies, visits public company pages when permitted by `robots.txt`, and extracts role-based business emails and listed phone numbers. It shows cited search sources and contact pages for results and supports CSV export. Personal email addresses are not collected. Crawling is limited to public HTTP(S) pages, 1 MB per page, and at most a home page plus one contact/about page per company, with a one-second pause between page requests.
+
+Google currently documents 5,000 free Google Search grounding requests per month for Gemini 3+ models, then usage may be billed. Google controls model availability, quota, and pricing, which can change; check your Google AI Studio project’s current limits and billing before using it at scale. Search requires a Gemini model that supports Google Search grounding.
 
 ## Run the App
 
